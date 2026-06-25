@@ -3,22 +3,29 @@
 A local test data generation tool for SEAtS — the student engagement and attendance platform. Generates spec-compliant CSV files for all 15 SEAtS import types, ready for manual upload via the SEAtS admin panel.
 
 **Built by:** Scott Kerr <skerr@seatssoftware.com>
-**Status:** Local proof of concept — single user, localStorage persistence  
-**Stack:** React · TypeScript · Vite · JSZip
+**Status:** Hosted internal tool — multi-user, Firebase backend
+**Stack:** React · TypeScript · Vite · JSZip · Firebase (Auth + Firestore + Hosting)
+**URL:** https://seats-datagen.web.app
 
 ---
 
 ## Quick start
 
-```bash
-# Install dependencies
-npm install
+**Access the hosted tool:**
+Go to https://seats-datagen.web.app and sign in with your `@seatssoftware.com` account. Contact Scott to get an account created.
 
-# Run locally
+**Run locally (development):**
+```bash
+npm install
 npm run dev
 ```
-
 Open http://localhost:5173 in your browser.
+
+**Deploy updates:**
+```bash
+npm run build
+firebase deploy --only hosting
+```
 
 ---
 
@@ -156,15 +163,15 @@ The app ships with three environments. Add more via the `+ Env` button.
 | Environment | Type | Student cap |
 |---|---|---|
 | Clean Slate | Green — no confirmation needed | Unlimited |
-| UAT — Client A | Amber — confirmation required | 50 per run |
+| QA — Azure 01 | Amber — confirmation required | 50 per run |
 | UAT — Client B | Amber — confirmation required | 50 per run |
 
 Environments are colour-coded throughout the UI:
 - 🟢 **Green** — Clean Slate, safe to generate freely
-- 🟡 **Amber** — UAT, confirmation modal before every run
+- 🟡 **Amber** — QA/UAT, confirmation modal before every run
 - 🔴 **Red** — Production, generation blocked entirely
 
-Each environment has its own isolated ID sequence counter and run history stored in localStorage.
+Each environment has its own isolated ID sequence counter and run history stored in Firestore. Environments are shared across all users — everyone sees the same history and sequences.
 
 ---
 
@@ -206,6 +213,8 @@ weekdays
 ```
 
 If no days are specified, the generator automatically distributes modules across weekdays.
+
+> **Multiple days = different modules get different days.** If you want the same module to have sessions on two days (e.g. lecture Monday + tutorial Wednesday), add `twice a week` or `2 sessions` to the prompt.
 
 ### Times
 
@@ -315,16 +324,22 @@ Example: `"5 students with a mix of data"` produces 5 students each with differe
 
 ## Persistence
 
-Sequences and run history are stored in browser localStorage, scoped per environment. They survive page refreshes and browser restarts. To reset an environment's sequences, go to the Sequences tab and click Reset.
+Sequences, run history, and environments are stored in Firestore and shared across all users. UI preferences (dark mode, field mode) remain in browser localStorage.
 
-**localStorage keys:**
+**Firestore collections:**
 ```
-seats_gd_environments    — environment list
-seats_gd_active_env      — currently selected environment
-seats_gd_seq_{envId}     — ID sequences per environment
-seats_gd_runs_{envId}    — run history per environment
-seats_gd_field_mode      — minimal / full preference
+environments/    — shared environment list and config
+sequences/       — atomic ID counters per environment (collision-safe)
+runs/            — run history per environment with attribution
+users/           — user profiles and last seen
+presence/        — active user tracking (updated every 60s)
+auditLog/        — all generation and import events (90-day TTL)
+promptHistory/   — last 10 prompts per user
 ```
+
+**Atomic ID sequences** — two users generating simultaneously will always receive different ID ranges. Guaranteed by Firestore transactions.
+
+**User accounts** are created manually in Firebase console by an admin. Users cannot self-register. Password reset is available via the login screen.
 
 ---
 
@@ -360,9 +375,9 @@ When importing into a clean or new environment, order matters. SEAtS student and
 
 ## What's built vs planned
 
-### Built in this POC
+### Built
 - All 15 SEAtS import types
-- Plain English prompt interface
+- Plain English prompt interface with per-user recent prompt history
 - Timetable date ranges, day/time specification, multi-module scheduling
 - Per-student attendance profiles — fixed rate, mix mode, poor/good keywords
 - Attendance update mode — update `ATTENDANCE_STATUS` on existing student timetable rows
@@ -370,29 +385,34 @@ When importing into a clean or new environment, order matters. SEAtS student and
 - Per-student field variation — mix mode for visa, MOA, admin area, status, nationality
 - Dynamic academic year dates — cohort, module, timetable dates all derived from prompt
 - Multi-environment support with isolated sequences and run history
-- localStorage persistence across sessions
+- **Firebase backend** — Firestore for all data, atomic ID sequences, shared across users
+- **Authentication** — email/password login restricted to `@seatssoftware.com`
+- **Active user presence** — see who else is using the tool in real time
+- **Run attribution** — every run shows who generated it
+- **Audit log** — all actions logged with user and timestamp (90-day retention)
 - Pre-download validation
 - Safety modals — environment confirmation, large run warning, cap enforcement
 - Dark mode
 - testData.ts proof of concept generation
+- Hosted on Firebase Hosting — https://seats-datagen.web.app
 
 ### Planned features
 
 - **Direct import mode** — push CSVs to SEAtS admin API without manual upload, alongside the current file export mode
-- **Multi-user support** — per-user environment permissions, restrict who can generate for which environments
-- **Shared database** — cross-team ID sequence coordination, no collision risk between users (see reminders below)
-- **Claude AI integration** — natural language interpreted by `claude-sonnet-4-6` via Anthropic API
+- **Per-user environment permissions** — restrict who can generate for which environments, role-based access
+- **Claude AI integration** — natural language interpreted by `claude-sonnet-4-6` via Anthropic API for complex scenario understanding
 - **Post-import verification** — query SEAtS to confirm data landed correctly after import
-- **testData.ts full dynamic generation** — verify values against live environment post-import
+- **testData.ts full dynamic generation** — verify values against live environment post-import rather than deriving from generation config
 - **Scenario library** — save named scenarios for one-click generation of common test setups
 - **Student update mode** — generate update rows (`ACTIONFLAG = U`) to modify specific fields on existing students
 - **Bulk student operations** — suspend, withdraw or re-enrol ranges of existing students
+- **Data browser** — query what GD students currently exist in each environment via Firestore
 
 ---
 
 ## Reminders for next development phase
 
-> **ID collisions in shared environments** — when moving to a shared database, implement Firestore/Supabase atomic transactions for sequence increments to prevent two users getting the same ID range when generating simultaneously.
+> **ID collisions** — already handled via Firestore transactions. `issueIdsFromFirestore` uses `runTransaction` so concurrent users always get different ID ranges.
 
 > **Per-user permissions** — when multi-user support is added, environments should have an allowed-users list. Prevent junior team members or external users from generating into production-adjacent environments.
 
